@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="ko" class="h-full">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>DOI AI — 드론 맵 뷰어</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=2" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Orbitron:wght@500;700;900&family=Outfit:wght@700;900&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            outfit: ['Outfit', 'sans-serif'],
+            orbitron: ['Orbitron', 'sans-serif']
+          },
+          colors: {
+            bg: '#05050f', surface: '#0e0e1f', s2: '#161628', s3: '#1e1e35',
+            accent: '#2563eb', a2: '#3b82f6', cyan: '#22d3ee', pink: '#f472b6', gold: '#fbbf24',
+          },
+        },
+      },
+    }
+  </script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box }
+    html, body { height: 100%; overflow: hidden }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: #f8fafc;
+      color: #1e293b;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Leaflet popup tweaks (index.html과 동일 톤) */
+    .custom-street-popup .leaflet-popup-content-wrapper {
+      padding: 0 !important;
+      background: transparent !important;
+      border: none !important;
+      box-shadow: 0 6px 24px -6px rgba(0, 0, 0, .14) !important;
+      border-radius: 12px !important;
+    }
+    .custom-street-popup .leaflet-popup-content { margin: 0 !important; width: 280px !important; }
+    .custom-street-popup .leaflet-popup-tip {
+      background: #fff !important; border: none !important;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, .12) !important;
+    }
+
+    /* 스케일바 */
+    .leaflet-control-scale-line {
+      position: relative; background: transparent !important;
+      border: 2px solid #222 !important; border-top: none !important;
+      height: 6px !important; padding: 0 !important;
+      overflow: visible !important; margin-left: 45px !important;
+      margin-bottom: 3px !important; box-sizing: border-box !important;
+    }
+    .scale-label {
+      position: absolute; right: 100%; margin-right: 6px; bottom: -5px;
+      color: #222; font-weight: 700; font-family: 'Orbitron', sans-serif;
+      font-size: 10.5px; letter-spacing: .5px; white-space: nowrap;
+    }
+    .leaflet-tile { backface-visibility: hidden; transform: translateZ(0); will-change: transform, opacity; }
+
+    /* 레이어 row 카드 (index.html crow와 동일 톤) */
+    .crow {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 12px; border-radius: 12px;
+      background: #f8fafc; cursor: pointer; transition: all .2s;
+      border: 1px solid transparent;
+    }
+    .crow:hover { background: #f1f5f9 }
+    .crow.on {
+      background: #0f172a; border-color: #1e293b;
+      box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -2px rgba(0,0,0,.05);
+    }
+    .crow-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: #e2e8f0; color: #64748b;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; transition: all .2s;
+    }
+    .crow.on .crow-icon { background: rgba(255,255,255,.1); color: #22d3ee }
+    .crow-cat { font-size: .65rem; font-weight: 700; color: #0284c7; margin-bottom: 2px }
+    .crow.on .crow-cat { color: #38bdf8 }
+    .crow-title { font-size: .8rem; font-weight: 700; color: #1e293b; line-height: 1.2 }
+    .crow.on .crow-title { color: #fff }
+    .badge-wrap { display: flex; gap: 6px; margin-top: 6px }
+    .tag-badge { padding: 2px 6px; border-radius: 4px; font-size: .6rem; font-weight: 800; background: #e2e8f0; color: #94a3b8 }
+    .tag-badge.active { background: #dbeafe; color: #2563eb }
+    .crow.on .tag-badge { background: rgba(255,255,255,.1); color: #64748b }
+    .crow.on .tag-badge.active { background: rgba(14,165,233,.2); color: #38bdf8 }
+
+    /* 패널 공통 */
+    .glass-panel {
+      background: rgba(255,255,255,.92);
+      backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid rgba(226,232,240,.9);
+      box-shadow: 0 12px 32px -10px rgba(15,23,42,.18), 0 2px 8px rgba(15,23,42,.04);
+      border-radius: 16px;
+    }
+
+    /* 사이드 패널 collapse */
+    .side-panel { transition: transform .35s cubic-bezier(.4,0,.2,1), opacity .25s }
+    .side-panel.collapsed.left { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none }
+    .side-panel.collapsed.right { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none }
+
+    .panel-toggle {
+      position: absolute; top: 50%; transform: translateY(-50%);
+      width: 28px; height: 56px;
+      background: #fff; border: 1px solid #e2e8f0;
+      display: flex; align-items: center; justify-content: center;
+      color: #64748b; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,.08);
+      transition: background .15s, color .15s;
+      z-index: 25;
+    }
+    .panel-toggle:hover { background: #f8fafc; color: #0f172a }
+    .panel-toggle.left { left: 320px; border-radius: 0 10px 10px 0; border-left: none }
+    .panel-toggle.right { right: 320px; border-radius: 10px 0 0 10px; border-right: none }
+    .panel-toggle.left.collapsed { left: 12px; border-radius: 10px; border-left: 1px solid #e2e8f0 }
+    .panel-toggle.right.collapsed { right: 12px; border-radius: 10px; border-right: 1px solid #e2e8f0 }
+    .panel-toggle.left.collapsed svg,
+    .panel-toggle.right svg { transform: scaleX(-1) }
+    .panel-toggle.right.collapsed svg { transform: scaleX(1) }
+
+    /* 검색 자동완성 */
+    #searchSuggest button { font-family: inherit }
+
+    /* 모드 핀 */
+    .mode-pill {
+      width: 68px; height: 68px;
+      border-radius: 14px; overflow: hidden;
+      display: flex; flex-direction: column;
+      background: #fff; cursor: pointer;
+      transition: all .25s;
+      border: 1px solid #d1d5db;
+      box-shadow: 0 2px 8px rgba(15,23,42,.08);
+    }
+    .mode-pill.on { border: 2px solid #22d3ee; box-shadow: 0 8px 20px rgba(34,211,238,.25) }
+    .mode-pill .thumb { height: 42px; background-size: cover; background-position: center }
+    .mode-pill .lbl {
+      height: 26px; display: flex; align-items: center; justify-content: center;
+      font-size: .7rem; font-weight: 600; color: #1a1a24;
+      border-top: 1px solid #e5e7eb; transition: all .25s;
+    }
+    .mode-pill.on .lbl { background: rgba(34,211,238,.18); font-weight: 700; border-top-color: rgba(34,211,238,.4) }
+
+    /* 우측 하단 툴 버튼 */
+    .tool-btn {
+      width: 44px; height: 52px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #fff; color: #3f3f46; cursor: pointer;
+      transition: background .12s, color .12s;
+      border: none;
+    }
+    .tool-btn:hover { background: #f4f4f5 }
+    .tool-btn.on { color: #0891b2; background: rgba(34,211,238,.08) }
+    .tool-btn span { font-size: 10px; font-weight: 500; line-height: 1; margin-top: 3px }
+    .tool-stack { background: #fff; border: 1px solid #d4d4d8; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.06); overflow: hidden; display: flex; flex-direction: column }
+    .tool-stack > .tool-btn:not(:last-child) { border-bottom: 1px solid #e4e4e7 }
+
+    /* HUD */
+    .hud {
+      font-family: 'Orbitron', sans-serif;
+      font-size: .72rem; letter-spacing: .08em;
+      background: rgba(14,14,31,.86); color: #ede9ff;
+      padding: 8px 14px; border-radius: 10px;
+      border: 1px solid rgba(34,211,238,.25);
+      backdrop-filter: blur(10px);
+      display: flex; gap: 18px; align-items: center;
+    }
+    .hud .lbl { color: #22d3ee; font-weight: 700; margin-right: 4px }
+
+    /* AI 챗봇 */
+    #mapChatbot .chat-history {
+      max-height: 0; overflow: hidden;
+      transition: max-height .35s ease, opacity .25s ease, margin .25s ease;
+      opacity: 0;
+    }
+    #mapChatbot:hover .chat-history,
+    #mapChatbot:focus-within .chat-history,
+    #mapChatbot.expanded .chat-history {
+      max-height: 320px; opacity: 1; margin-bottom: 8px;
+    }
+
+    /* 토스트 */
+    #toast-stack {
+      position: fixed; bottom: 28px; right: 28px; z-index: 100;
+      display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 12px;
+      padding: 8px 16px 8px 14px;
+      min-height: 38px; max-width: 360px;
+      background: rgba(255,255,255,.92);
+      backdrop-filter: blur(20px) saturate(180%);
+      border: 1px solid rgba(226,232,240,.8);
+      border-radius: 0;
+      box-shadow: 0 18px 40px -12px rgba(15,23,42,.22), 0 4px 12px rgba(15,23,42,.06);
+      color: #0f172a; font-size: .82rem; font-weight: 500; line-height: 1.4;
+      letter-spacing: -.01em;
+      animation: tIn .28s cubic-bezier(.2,.8,.2,1.05);
+      position: relative; overflow: hidden;
+    }
+    .toast::before {
+      content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+      background: var(--accent, #64748b);
+    }
+    .toast .ti {
+      flex-shrink: 0; width: 22px; height: 22px; border-radius: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--accent-bg, rgba(100,116,139,.12));
+      color: var(--accent, #64748b);
+    }
+    .toast .ti svg { width: 13px; height: 13px }
+    .toast .tx { flex: 1; min-width: 0 }
+
+    .toast.info    { --accent: #2563eb; --accent-bg: rgba(37,99,235,.12) }
+    .toast.success { --accent: #059669; --accent-bg: rgba(5,150,105,.12) }
+    .toast.warn    { --accent: #d97706; --accent-bg: rgba(217,119,6,.12) }
+    .toast.error   { --accent: #dc2626; --accent-bg: rgba(220,38,38,.12) }
+
+    @keyframes tIn {
+      from { transform: translateY(8px) scale(.98); opacity: 0 }
+      to   { transform: none; opacity: 1 }
+    }
+
+    /* 태블릿 (≤1023) — 패널은 오버레이 형태 */
+    @media (max-width: 1023px) {
+      .side-panel {
+        width: calc(100vw - 24px) !important; max-width: 320px;
+        box-shadow: 0 20px 50px rgba(15,23,42,.18);
+        z-index: 40;
+      }
+      .panel-toggle.left { left: 338px; z-index: 41 }
+      .panel-toggle.left.collapsed { left: 12px }
+      /* 패널이 열려 있을 때 지도 위 컨트롤 가리기 */
+      body.panel-open #mapModePills,
+      body.panel-open #mapChatbot { opacity: 0; pointer-events: none; transition: opacity .2s }
+    }
+    @media (max-width: 639px) {
+      /* 헤더 컴팩트 */
+      header { gap: .5rem !important; padding-left: .75rem !important; padding-right: .75rem !important }
+      header .viewer-badge { display: none !important }
+      header .home-link {
+        display: inline-flex !important; padding: 0 !important;
+        width: 36px; height: 36px; align-items: center; justify-content: center;
+        border-radius: 10px; background: #fff; border: 1px solid #e2e8f0;
+      }
+      header .home-link span.label { display: none }
+
+      /* 모드 핀 축소 + 한 줄 유지 */
+      #mapModePills { gap: .375rem !important; flex-wrap: nowrap }
+      .mode-pill { width: 54px; height: 54px }
+      .mode-pill .thumb { height: 30px }
+      .mode-pill .lbl { height: 24px; font-size: 9px }
+
+      /* 챗봇: 우측 도구 피해서 왼쪽만 차지 */
+      #mapChatbot {
+        left: 12px !important; right: 70px !important;
+        transform: none !important; width: auto !important; max-width: none !important;
+      }
+      .hud { font-size: .62rem; padding: 6px 10px; gap: 10px }
+
+      /* 우측 도구 살짝 작게 */
+      .tool-btn { width: 40px; height: 46px }
+    }
+
+    /* 스크롤바 */
+    .nice-scroll { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent }
+    .nice-scroll::-webkit-scrollbar { width: 6px }
+    .nice-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px }
+  </style>
+</head>
+
+<body class="relative">
+
+  <!-- ═══════ 풀스크린 지도 ═══════ -->
+  <div id="leafletMap" class="absolute inset-0 bg-slate-100" style="isolation:isolate"></div>
+
+  <!-- 그리드 오버레이 -->
+  <div class="absolute inset-0 pointer-events-none z-[5]"
+    style="background-image:linear-gradient(rgba(0,0,0,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.025) 1px,transparent 1px);background-size:64px 64px"></div>
+
+  <!-- ═══════ 상단 헤더 ═══════ -->
+  <header class="absolute top-0 inset-x-0 z-30 h-[64px] flex items-center px-4 lg:px-6 gap-4"
+    style="background:rgba(255,255,255,.85);backdrop-filter:blur(8px) saturate(160%)">
+
+    <!-- 로고 -->
+    <div class="flex items-center gap-2 shrink-0 px-2 py-1">
+      <span class="font-outfit font-black text-lg tracking-widest text-slate-800">DOI <span class="text-blue-600">AI</span></span>
+      <span class="viewer-badge hidden md:inline text-[.7rem] font-bold text-slate-400 ml-1.5 px-2 py-0.5 rounded-md bg-slate-100">VIEWER</span>
+    </div>
+
+    <!-- 검색 -->
+    <div class="flex-1 min-w-0 max-w-[640px] mx-auto relative">
+      <div class="flex items-center gap-3 px-4 sm:px-5 py-2 rounded-2xl border border-slate-200 bg-white shadow-sm transition-all focus-within:border-indigo-400 focus-within:shadow-[0_0_0_4px_rgba(59,130,246,.15)]">
+        <svg class="w-[17px] h-[17px] text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.35-4.35" />
+        </svg>
+        <input id="searchInput" type="text" placeholder="주소·건물명 검색" autocomplete="off"
+          class="flex-1 min-w-0 bg-transparent outline-none text-[.93rem] text-slate-800 placeholder:text-slate-400" />
+        <div class="hidden sm:flex gap-1 flex-shrink-0">
+          <kbd class="px-2 py-0.5 rounded text-[.65rem] text-slate-400 font-medium border border-slate-200 bg-slate-50">Enter</kbd>
+        </div>
+      </div>
+      <div id="searchSuggest" class="hidden absolute top-full inset-x-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden z-40 nice-scroll" style="max-height:340px;overflow-y:auto"></div>
+    </div>
+
+    <!-- 우측 액션 -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button title="공유" class="hidden sm:flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
+          <path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" />
+        </svg>
+      </button>
+      <button title="다운로드" class="hidden sm:flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+        </svg>
+      </button>
+      <a href="index.html" title="홈으로" class="home-link inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition no-underline">
+        <svg class="md:hidden" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <path d="M3 12 12 3l9 9" /><path d="M5 10v10h14V10" />
+        </svg>
+        <span class="label hidden md:inline">홈으로</span>
+      </a>
+    </div>
+  </header>
+
+  <!-- ═══════ 좌측 사이드 패널 (통합) ═══════ -->
+  <aside id="leftPanel" class="side-panel left absolute left-3 top-[76px] bottom-6 w-[300px] z-20 flex flex-col gap-3 overflow-y-auto nice-scroll pr-0.5">
+    <!-- 레이어 -->
+    <div class="glass-panel p-4 shrink-0">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" class="text-blue-600" viewBox="0 0 24 24">
+            <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+          </svg>
+          <p class="text-[.7rem] font-bold tracking-[.08em] uppercase text-slate-700">AI 공간정보 레이어</p>
+        </div>
+        <span class="text-[.62rem] font-bold text-slate-400">5개</span>
+      </div>
+      <div id="catList" class="flex flex-col gap-2">
+        <!-- Item 1 -->
+        <div class="crow on" data-layer="ortho">
+          <div class="crow-icon">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+            </svg>
+          </div>
+          <div class="flex flex-col flex-1 overflow-hidden">
+            <div class="crow-cat">드론맵</div>
+            <div class="crow-title truncate">고해상도 정사영상 (Orthomosaic)</div>
+            <div class="badge-wrap">
+              <span class="tag-badge active">2D</span><span class="tag-badge">3D</span><span class="tag-badge">AI</span>
+            </div>
+          </div>
+        </div>
+        <!-- Item 2 -->
+        <div class="crow" data-layer="dsm">
+          <div class="crow-icon">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
+            </svg>
+          </div>
+          <div class="flex flex-col flex-1 overflow-hidden">
+            <div class="crow-cat">3D 모델링</div>
+            <div class="crow-title truncate">3D 표면모델 (DSM)</div>
+            <div class="badge-wrap">
+              <span class="tag-badge">2D</span><span class="tag-badge active">3D</span><span class="tag-badge active">DEM</span>
+            </div>
+          </div>
+        </div>
+        <!-- Item 3 -->
+        <div class="crow" data-layer="building">
+          <div class="crow-icon">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><path d="M3 9h18M9 21V9" />
+            </svg>
+          </div>
+          <div class="flex flex-col flex-1 overflow-hidden">
+            <div class="crow-cat">AI 분석</div>
+            <div class="crow-title truncate">건물 외곽선 자동 추출</div>
+            <div class="badge-wrap">
+              <span class="tag-badge active">2D</span><span class="tag-badge">3D</span><span class="tag-badge active">AI</span>
+            </div>
+          </div>
+        </div>
+        <!-- Item 4 -->
+        <div class="crow" data-layer="change">
+          <div class="crow-icon">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+          </div>
+          <div class="flex flex-col flex-1 overflow-hidden">
+            <div class="crow-cat">AI 모니터링</div>
+            <div class="crow-title truncate">시계열 변화 탐지 (Change)</div>
+            <div class="badge-wrap">
+              <span class="tag-badge active">2D</span><span class="tag-badge">3D</span><span class="tag-badge active">AI</span>
+            </div>
+          </div>
+        </div>
+        <!-- Item 5 -->
+        <div class="crow" data-layer="volume">
+          <div class="crow-icon">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+          </div>
+          <div class="flex flex-col flex-1 overflow-hidden">
+            <div class="crow-cat">드론측량</div>
+            <div class="crow-title truncate">현장 체적 산출 (Volume)</div>
+            <div class="badge-wrap">
+              <span class="tag-badge">2D</span><span class="tag-badge active">3D</span><span class="tag-badge active">DEM</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 현장 정보 요약 -->
+    <div class="glass-panel p-4 shrink-0">
+      <div class="flex items-center gap-2 mb-3">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" class="text-blue-600" viewBox="0 0 24 24">
+          <circle cx="12" cy="10" r="3" /><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 1 1 18 0z" />
+        </svg>
+        <p class="text-[.7rem] font-bold tracking-[.08em] uppercase text-slate-700">현장 정보 요약</p>
+      </div>
+      <div class="flex flex-col gap-1.5 text-[.82rem]">
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+          <span class="text-slate-500 font-medium">현장명</span><span class="text-slate-800 font-bold">판교 제2테크노밸리</span>
+        </div>
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+          <span class="text-slate-500 font-medium">촬영일시</span><span class="text-slate-800 font-bold">2026.05.01 10:24</span>
+        </div>
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+          <span class="text-slate-500 font-medium">스캔 면적</span><span class="text-slate-800 font-bold">14,250 ㎡</span>
+        </div>
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+          <span class="text-slate-500 font-medium">기체</span><span class="text-slate-800 font-bold">DJI Matrice 350</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 통계 -->
+    <div class="glass-panel p-4 shrink-0">
+      <div class="flex items-center gap-2 mb-3">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" class="text-blue-600" viewBox="0 0 24 24">
+          <path d="M3 3v18h18" /><path d="m7 14 4-4 4 4 6-6" />
+        </svg>
+        <p class="text-[.7rem] font-bold tracking-[.08em] uppercase text-slate-700">분석 결과</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="p-3 rounded-xl bg-rose-50 border border-rose-100">
+          <div class="text-[.62rem] font-bold text-rose-500 mb-1">절토</div>
+          <div class="text-base font-black text-rose-600 font-orbitron">-0.45 m³</div>
+        </div>
+        <div class="p-3 rounded-xl bg-cyan-50 border border-cyan-100">
+          <div class="text-[.62rem] font-bold text-cyan-600 mb-1">성토</div>
+          <div class="text-base font-black text-cyan-700 font-orbitron">+0.12 m³</div>
+        </div>
+        <div class="p-3 rounded-xl bg-amber-50 border border-amber-100">
+          <div class="text-[.62rem] font-bold text-amber-600 mb-1">탐지 객체</div>
+          <div class="text-base font-black text-amber-700 font-orbitron">128</div>
+        </div>
+        <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
+          <div class="text-[.62rem] font-bold text-emerald-600 mb-1">진척도</div>
+          <div class="text-base font-black text-emerald-700 font-orbitron">68%</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 메타데이터 태그 -->
+    <div class="glass-panel p-4 shrink-0">
+      <div class="flex items-center gap-2 mb-3">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" class="text-blue-600" viewBox="0 0 24 24">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+          <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
+        </svg>
+        <p class="text-[.7rem] font-bold tracking-[.08em] uppercase text-slate-700">메타데이터</p>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <span class="px-2.5 py-1.5 rounded-lg text-[.68rem] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">GSD: 2.5cm/px</span>
+        <span class="px-2.5 py-1.5 rounded-lg text-[.68rem] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">RTK 적용</span>
+        <span class="px-2.5 py-1.5 rounded-lg text-[.68rem] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">고정밀 점운</span>
+        <span class="px-2.5 py-1.5 rounded-lg text-[.68rem] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">객체인식 v2.4</span>
+        <span class="px-2.5 py-1.5 rounded-lg text-[.68rem] font-bold bg-slate-50 text-slate-600 border border-slate-200/80">EPSG:5179</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 좌측 패널 토글 -->
+  <button id="leftToggle" class="panel-toggle left" title="패널 접기">
+    <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
+  </button>
+
+  <!-- ═══════ 모드 핀 (지도 우측 상단) ═══════ -->
+  <div id="mapModePills" class="absolute top-[76px] right-3 z-20 flex gap-2">
+    <button class="mode-pill on" data-map-mode="Base">
+      <div class="thumb" style="background-image:url('assets/street_map_ui.png')"></div>
+      <div class="lbl">일반지도</div>
+    </button>
+    <button class="mode-pill" data-map-mode="Satellite">
+      <div class="thumb" style="background-image:url('assets/satellite_map.png')"></div>
+      <div class="lbl">위성지도</div>
+    </button>
+    <button class="mode-pill" data-map-mode="Drone">
+      <div class="thumb" style="background-image:url('assets/drone_map_bg.png')"></div>
+      <div class="lbl">드론지도</div>
+    </button>
+    <button class="mode-pill" data-map-mode="3D">
+      <div class="thumb" style="background-image:url('assets/building_3d_ui.png')"></div>
+      <div class="lbl">3D 모델뷰</div>
+    </button>
+  </div>
+
+  <!-- ═══════ HUD 좌표 (좌측 하단) — 일시 숨김 ═══════ -->
+  <div class="hidden absolute bottom-5 left-[330px] z-20">
+    <div class="hud">
+      <div><span class="lbl">위도</span><span id="mapLatVal">37.554700° N</span></div>
+      <div><span class="lbl">경도</span><span id="mapLngVal">126.970700° E</span></div>
+      <div><span class="lbl text-rose-400">고도</span><span>120.4m</span></div>
+    </div>
+  </div>
+
+  <!-- ═══════ 우측 하단 도구 ═══════ -->
+  <div class="absolute bottom-5 right-3 z-20 flex flex-col gap-2.5">
+    <div class="tool-stack">
+      <button id="mapRadiusBtn" class="tool-btn" title="반경 측정 (더블클릭으로 초기화)">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+        </svg>
+        <span>반경</span>
+      </button>
+      <button id="mapAreaBtn" class="tool-btn" title="면적 측정 (더블클릭으로 초기화)">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" />
+          <rect x="4" y="4" width="4" height="4" fill="currentColor" stroke="none" />
+          <rect x="16" y="4" width="4" height="4" fill="currentColor" stroke="none" />
+          <rect x="4" y="16" width="4" height="4" fill="currentColor" stroke="none" />
+          <rect x="16" y="16" width="4" height="4" fill="currentColor" stroke="none" />
+        </svg>
+        <span>면적</span>
+      </button>
+      <button id="mapMeasureBtn" class="tool-btn" title="거리 측정 (더블클릭으로 초기화)">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M19.4 4.6a2 2 0 0 0-2.8 0l-12 12a2 2 0 0 0 0 2.8 2 2 0 0 0 2.8 0l12-12a2 2 0 0 0 0-2.8zm-5.7 8.5l-1.4-1.4m2.8-1.4l-1.4-1.4m2.8-1.4l-1.4-1.4" />
+        </svg>
+        <span>거리</span>
+      </button>
+    </div>
+    <div class="tool-stack">
+      <button id="mapZoomIn" class="tool-btn" title="확대">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+        </svg>
+        <span>확대</span>
+      </button>
+      <button id="mapZoomOut" class="tool-btn" title="축소">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4" />
+        </svg>
+        <span>축소</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ═══════ AI 챗봇 (지도 하단 중앙) ═══════ -->
+  <div id="mapChatbot" class="absolute bottom-5 left-1/2 -translate-x-1/2 w-[90%] max-w-[520px] z-20 flex flex-col">
+    <div class="chat-history flex flex-col gap-2.5 p-4 rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-xl shadow-xl nice-scroll" style="overflow-y:auto">
+      <div class="flex items-start justify-end gap-2">
+        <div class="bg-slate-100 py-2 px-3.5 rounded-2xl rounded-tr-sm text-[.82rem] text-slate-800 border border-slate-200 max-w-[85%]">
+          이 구역의 토공량(절토/성토) 변화율 분석해줘.
+        </div>
+      </div>
+      <div class="flex items-start gap-2.5">
+        <div class="w-7 h-7 shrink-0 rounded-full bg-accent flex items-center justify-center text-[.6rem] font-black text-white" style="box-shadow:0 0 10px rgba(59,130,246,.5)">AI</div>
+        <div class="bg-blue-50 py-3 px-3.5 rounded-2xl rounded-tl-sm text-[.82rem] text-slate-800 border border-blue-100 max-w-[85%]">
+          <p class="mb-2 text-slate-600">해당 구역의 3D 표면모델(DSM) 비교 결과입니다.</p>
+          <div class="flex gap-2">
+            <div class="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200"><span class="text-rose-600 font-bold text-[.75rem]">절토: -0.45m³</span></div>
+            <div class="px-2.5 py-1.5 rounded-lg bg-cyan-50 border border-cyan-200"><span class="text-cyan-700 font-bold text-[.75rem]">성토: +0.12m³</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="relative w-full rounded-2xl bg-white shadow-lg border border-slate-200 overflow-hidden focus-within:border-cyan/60 focus-within:ring-2 focus-within:ring-cyan/20 transition">
+      <div class="absolute left-3.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-gradient-to-tr from-accent to-cyan flex items-center justify-center shadow-[0_0_12px_rgba(6,182,212,0.4)]">
+        <svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v8l9-11h-7z" />
+        </svg>
+      </div>
+      <input id="chatInput" type="text" placeholder="AI에게 분석 요청..."
+        class="w-full bg-transparent pl-12 pr-12 py-3.5 text-[.85rem] text-slate-800 outline-none placeholder-slate-400" />
+      <button id="chatSend" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl bg-slate-900 hover:bg-black transition flex items-center justify-center text-white shadow-md">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- 토스트 -->
+  <div id="toast-stack"></div>
+
+
+  <!-- ═══════ JS ═══════ -->
+  <script>
+    /* ───────── 토스트 ───────── */
+    const TOAST_ICONS = {
+      info:    '<svg fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5M12 8h.01" stroke-linecap="round"/></svg>',
+      success: '<svg fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      warn:    '<svg fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" stroke-linejoin="round"/><path d="M12 9v4M12 17h.01" stroke-linecap="round"/></svg>',
+      error:   '<svg fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6" stroke-linecap="round"/></svg>',
+    };
+    function toast(msg, type = 'info') {
+      const stack = document.getElementById('toast-stack');
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.innerHTML = `<span class="ti">${TOAST_ICONS[type] || TOAST_ICONS.info}</span><span class="tx"></span>`;
+      el.querySelector('.tx').textContent = msg;
+      stack.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(4px)'; el.style.transition = 'opacity .25s, transform .25s'; setTimeout(() => el.remove(), 280); }, 4000);
+    }
+
+    /* ───────── 사이드 패널 토글 ───────── */
+    const leftPanel = document.getElementById('leftPanel');
+    const leftToggle = document.getElementById('leftToggle');
+
+    const setCollapsed = (collapsed) => {
+      leftPanel.classList.toggle('collapsed', collapsed);
+      leftToggle.classList.toggle('collapsed', collapsed);
+      leftToggle.title = collapsed ? '패널 펼치기' : '패널 접기';
+      document.body.classList.toggle('panel-open', !collapsed);
+    };
+    leftToggle.addEventListener('click', () => {
+      setCollapsed(!leftPanel.classList.contains('collapsed'));
+    });
+
+    // 뷰포트가 태블릿/데스크탑 경계를 넘을 때 자동 동기화
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const applyMq = (e) => setCollapsed(e.matches);
+    mq.addEventListener('change', applyMq);
+    applyMq(mq);
+
+    /* ───────── 레이어 row 활성화 (단일 선택) ───────── */
+    document.querySelectorAll('#catList .crow').forEach(row => {
+      row.addEventListener('click', () => {
+        document.querySelectorAll('#catList .crow').forEach(r => r.classList.remove('on'));
+        row.classList.add('on');
+        const layer = row.dataset.layer;
+        toast(`레이어 전환: ${row.querySelector('.crow-title').textContent}`, 'info');
+      });
+    });
+
+    /* ───────── 챗 입력 ───────── */
+    const chatInput = document.getElementById('chatInput');
+    const chatSend = document.getElementById('chatSend');
+    const submitChat = () => {
+      const q = chatInput.value.trim();
+      if (!q) return;
+      toast(`AI 분석 요청 전송: "${q.slice(0, 30)}${q.length > 30 ? '…' : ''}"`, 'success');
+      chatInput.value = '';
+    };
+    chatSend.addEventListener('click', submitChat);
+    chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitChat(); });
+
+    /* ─────────────────────────────────────────
+       MAP VIEWER (Leaflet + VWorld 공공데이터)
+    ───────────────────────────────────────── */
+    const VWORLD_API_KEY = '3FE611A0-3B54-3328-9CAF-0759E4040F16';
+    const HOME_VIEW = { center: [37.5547, 126.9707], zoom: 17 };
+
+    (function initMap() {
+      const el = document.getElementById('leafletMap');
+      if (!el || typeof L === 'undefined') return;
+
+      const tileOptions = {
+        minZoom: 6, maxZoom: 19,
+        updateWhenIdle: true, updateWhenZooming: false,
+        keepBuffer: 4, tileSize: 256,
+      };
+      const vworldTile = (layer, ext = 'png') => L.tileLayer(
+        `https://api.vworld.kr/req/wmts/1.0.0/${VWORLD_API_KEY}/${layer}/{z}/{y}/{x}.${ext}`,
+        tileOptions
+      );
+
+      const layers = {
+        Base: vworldTile('Base', 'png'),
+        Satellite: vworldTile('Satellite', 'jpeg'),
+      };
+
+      const map = L.map(el, {
+        center: HOME_VIEW.center,
+        zoom: HOME_VIEW.zoom,
+        zoomControl: false, attributionControl: false,
+        scrollWheelZoom: true, wheelDebounceTime: 35, wheelPxPerZoomLevel: 100,
+        preferCanvas: true,
+        zoomAnimation: true, zoomAnimationThreshold: 4,
+        fadeAnimation: true, markerZoomAnimation: true,
+        layers: [layers.Base],
+      });
+      let activeMode = 'Base';
+
+      // 스케일바
+      const CustomScale = L.Control.Scale.extend({
+        _updateMetric: function (maxMeters) {
+          const meters = this._getRoundNum(maxMeters);
+          const label = meters < 1000 ? meters + 'm' : (meters / 1000) + 'km';
+          const ratio = meters / maxMeters;
+          this._mScale.style.width = Math.round(this.options.maxWidth * ratio) + 'px';
+          this._mScale.innerHTML = `<span class="scale-label">${label}</span>`;
+        }
+      });
+      new CustomScale({ imperial: false, position: 'bottomleft', maxWidth: 200 }).addTo(map);
+
+      // 모드 핀
+      document.querySelectorAll('#mapModePills [data-map-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.dataset.mapMode;
+          if (mode === activeMode) return;
+
+          if (!layers[mode]) {
+            toast(`${btn.querySelector('.lbl').textContent}는 준비 중입니다`, 'warn');
+            return;
+          }
+          if (layers[activeMode]) map.removeLayer(layers[activeMode]);
+          map.addLayer(layers[mode]);
+          activeMode = mode;
+          document.querySelectorAll('#mapModePills [data-map-mode]').forEach(b => {
+            b.classList.toggle('on', b === btn);
+          });
+        });
+      });
+
+      // 줌
+      document.getElementById('mapZoomIn').addEventListener('click', () => map.zoomIn());
+      document.getElementById('mapZoomOut').addEventListener('click', () => map.zoomOut());
+
+      // HUD 좌표
+      const $lat = document.getElementById('mapLatVal');
+      const $lng = document.getElementById('mapLngVal');
+      const updateHud = () => {
+        const c = map.getCenter();
+        if ($lat) $lat.textContent = `${c.lat.toFixed(6)}° ${c.lat >= 0 ? 'N' : 'S'}`;
+        if ($lng) $lng.textContent = `${c.lng.toFixed(6)}° ${c.lng >= 0 ? 'E' : 'W'}`;
+      };
+      map.on('moveend zoomend', updateHud);
+      updateHud();
+
+      // ───────── 측정 도구 (거리 + 면적, 상호 배타) ─────────
+      map.doubleClickZoom.disable();
+
+      const measureBtn = document.getElementById('mapMeasureBtn');
+      const areaBtn = document.getElementById('mapAreaBtn');
+      const radiusBtn = document.getElementById('mapRadiusBtn');
+
+      // 거리
+      let measuring = false, measurePts = [], measureLine = null, measureMarkers = [], measureLabel = null;
+      const clearMeasure = () => {
+        if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
+        if (measureLabel) { map.removeLayer(measureLabel); measureLabel = null; }
+        measureMarkers.forEach(m => map.removeLayer(m));
+        measureMarkers = []; measurePts = [];
+      };
+      const stopMeasure = (silent = false) => {
+        const had = measurePts.length > 0;
+        measuring = false; measureBtn.classList.remove('on');
+        if (!areaing && !radiusing) el.style.cursor = '';
+        if (had && !silent) toast('거리 버튼을 더블클릭하면 찍은 점들이 초기화됩니다', 'info');
+      };
+      const fmtDist = (m) => m >= 1000
+        ? { v: (m / 1000).toFixed(2), u: 'km' }
+        : { v: m.toFixed(1), u: 'm' };
+      const totalDistance = (pts) => pts.reduce((s, p, i) => i ? s + map.distance(pts[i - 1], p) : 0, 0);
+
+      // 면적
+      let areaing = false, areaPts = [], areaPolygon = null, areaMarkers = [], areaLabel = null;
+      const clearArea = () => {
+        if (areaPolygon) { map.removeLayer(areaPolygon); areaPolygon = null; }
+        if (areaLabel) { map.removeLayer(areaLabel); areaLabel = null; }
+        areaMarkers.forEach(m => map.removeLayer(m));
+        areaMarkers = []; areaPts = [];
+      };
+      const stopArea = (silent = false) => {
+        const had = areaPts.length > 0;
+        areaing = false; areaBtn.classList.remove('on');
+        if (!measuring && !radiusing) el.style.cursor = '';
+        if (had && !silent) toast('면적 버튼을 더블클릭하면 찍은 점들이 초기화됩니다', 'info');
+      };
+      // 구면 면적 공식 (Leaflet GeometryUtil와 동일, m²)
+      const geodesicArea = (pts) => {
+        const R = 6378137, d2r = Math.PI / 180;
+        let a = 0; const n = pts.length;
+        if (n < 3) return 0;
+        for (let i = 0; i < n; i++) {
+          const p1 = pts[i], p2 = pts[(i + 1) % n];
+          a += ((p2[1] - p1[1]) * d2r) * (2 + Math.sin(p1[0] * d2r) + Math.sin(p2[0] * d2r));
+        }
+        return Math.abs(a * R * R / 2);
+      };
+      const fmtArea = (m2) => {
+        if (m2 < 10000) return { v: m2.toFixed(1), u: 'm²' };
+        if (m2 < 1_000_000) return { v: (m2 / 10000).toFixed(2), u: 'ha' };
+        return { v: (m2 / 1_000_000).toFixed(2), u: 'km²' };
+      };
+
+      // 반경
+      let radiusing = false, radiusCenter = null, radiusCircle = null, radiusCenterMarker = null, radiusLabel = null;
+      const clearRadius = () => {
+        if (radiusCircle) { map.removeLayer(radiusCircle); radiusCircle = null; }
+        if (radiusCenterMarker) { map.removeLayer(radiusCenterMarker); radiusCenterMarker = null; }
+        if (radiusLabel) { map.removeLayer(radiusLabel); radiusLabel = null; }
+        radiusCenter = null;
+      };
+      const stopRadius = (silent = false) => {
+        const had = radiusCenter !== null;
+        radiusing = false; radiusBtn.classList.remove('on');
+        if (!measuring && !areaing) el.style.cursor = '';
+        if (had && !silent) toast('반경 버튼을 더블클릭하면 측정이 초기화됩니다', 'info');
+      };
+      const drawRadiusCircle = (latlng) => {
+        const r = map.distance(radiusCenter, latlng);
+        if (radiusCircle) map.removeLayer(radiusCircle);
+        radiusCircle = L.circle(radiusCenter, {
+          radius: r, color: '#fbbf24', weight: 2, opacity: .95,
+          fillColor: '#fbbf24', fillOpacity: .12, dashArray: '6 4'
+        }).addTo(map);
+        const d = fmtDist(r);
+        if (radiusLabel) map.removeLayer(radiusLabel);
+        radiusLabel = L.marker(latlng, {
+          icon: L.divIcon({
+            className: '',
+            html: labelHTML(d.v, d.u, '#fcd34d', '#b45309', 'right'),
+            iconSize: [0, 0], iconAnchor: [0, 0],
+          }),
+          interactive: false,
+        }).addTo(map);
+      };
+
+      // 측정 라벨 공통 빌더
+      const labelHTML = (val, unit, accent, accentText, anchor) => {
+        const t = anchor === 'right'
+          ? 'translate(12px,-50%)'
+          : 'translate(-50%,-50%)';
+        return `<div style="
+          display:inline-flex;align-items:baseline;gap:4px;
+          background:rgba(255,255,255,.97);backdrop-filter:blur(10px);
+          border:1px solid ${accent};
+          padding:5px 10px;border-radius:9px;
+          font-family:Inter,sans-serif;letter-spacing:-.01em;white-space:nowrap;
+          box-shadow:0 8px 20px -6px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.06);
+          transform:${t}">
+          <span style="font-size:12px;font-weight:800;color:${accentText};line-height:1">${val}</span>
+          <span style="font-size:10px;font-weight:600;color:${accentText};opacity:.65;line-height:1">${unit}</span>
+        </div>`;
+      };
+
+      // 단일/더블클릭 분리: click을 지연시켜 dblclick일 때는 취소
+      const DBL_MS = 260;
+      const debounceClick = (btn, onSingle, onDouble) => {
+        let timer = null;
+        btn.addEventListener('click', (e) => {
+          if (timer) return;
+          timer = setTimeout(() => { timer = null; onSingle(); }, DBL_MS);
+        });
+        btn.addEventListener('dblclick', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (timer) { clearTimeout(timer); timer = null; }
+          onDouble();
+        });
+      };
+
+      // ── 거리 버튼 ──
+      debounceClick(measureBtn,
+        () => {
+          if (measuring) { stopMeasure(); return; }
+          if (areaing) { stopArea(true); clearArea(); }
+          if (radiusing) { stopRadius(true); clearRadius(); }
+          clearMeasure();
+          measuring = true;
+          measureBtn.classList.add('on');
+          el.style.cursor = 'crosshair';
+          toast('지도를 클릭해 점을 찍고, 더블클릭으로 종료하세요', 'info');
+        },
+        () => {
+          const had = measurePts.length > 0;
+          stopMeasure(true);
+          clearMeasure();
+          if (had) toast('측정 점이 초기화되었습니다', 'success');
+        }
+      );
+
+      // ── 면적 버튼 ──
+      debounceClick(areaBtn,
+        () => {
+          if (areaing) { stopArea(); return; }
+          if (measuring) { stopMeasure(true); clearMeasure(); }
+          if (radiusing) { stopRadius(true); clearRadius(); }
+          clearArea();
+          areaing = true;
+          areaBtn.classList.add('on');
+          el.style.cursor = 'crosshair';
+          toast('지도를 클릭해 정점을 찍고, 더블클릭으로 면적을 확정하세요', 'info');
+        },
+        () => {
+          const had = areaPts.length > 0;
+          stopArea(true);
+          clearArea();
+          if (had) toast('면적 점이 초기화되었습니다', 'success');
+        }
+      );
+
+      // ── 반경 버튼 ──
+      debounceClick(radiusBtn,
+        () => {
+          if (radiusing) { stopRadius(); return; }
+          if (measuring) { stopMeasure(true); clearMeasure(); }
+          if (areaing) { stopArea(true); clearArea(); }
+          clearRadius();
+          radiusing = true;
+          radiusBtn.classList.add('on');
+          el.style.cursor = 'crosshair';
+          toast('중심점을 클릭하고, 한 번 더 클릭해 반경을 확정하세요', 'info');
+        },
+        () => {
+          const had = radiusCenter !== null;
+          stopRadius(true);
+          clearRadius();
+          if (had) toast('반경 측정이 초기화되었습니다', 'success');
+        }
+      );
+
+      // ── 지도 클릭: 활성 도구에 따라 분기 ──
+      map.on('click', (e) => {
+        if (measuring) {
+          measurePts.push([e.latlng.lat, e.latlng.lng]);
+          measureMarkers.push(
+            L.circleMarker(e.latlng, { radius: 4, color: '#22d3ee', fillColor: '#22d3ee', fillOpacity: 1, weight: 2 }).addTo(map)
+          );
+          if (measurePts.length >= 2) {
+            if (measureLine) map.removeLayer(measureLine);
+            measureLine = L.polyline(measurePts, { color: '#22d3ee', weight: 3, opacity: .9, dashArray: '6 4' }).addTo(map);
+            const total = totalDistance(measurePts);
+            const d = fmtDist(total);
+            if (measureLabel) map.removeLayer(measureLabel);
+            measureLabel = L.marker(measurePts[measurePts.length - 1], {
+              icon: L.divIcon({
+                className: '',
+                html: labelHTML(d.v, d.u, '#67e8f9', '#0e7490', 'right'),
+                iconSize: [0, 0], iconAnchor: [0, 0],
+              }),
+              interactive: false,
+            }).addTo(map);
+          }
+        } else if (areaing) {
+          areaPts.push([e.latlng.lat, e.latlng.lng]);
+          areaMarkers.push(
+            L.circleMarker(e.latlng, { radius: 4, color: '#f472b6', fillColor: '#f472b6', fillOpacity: 1, weight: 2 }).addTo(map)
+          );
+          if (areaPts.length >= 2) {
+            if (areaPolygon) map.removeLayer(areaPolygon);
+            const ring = areaPts.length >= 3 ? areaPts : areaPts; // 3개 미만이면 폴리라인처럼
+            areaPolygon = (areaPts.length >= 3
+              ? L.polygon(ring, { color: '#f472b6', weight: 2, opacity: .95, fillColor: '#f472b6', fillOpacity: .15, dashArray: '6 4' })
+              : L.polyline(ring, { color: '#f472b6', weight: 2, opacity: .95, dashArray: '6 4' })
+            ).addTo(map);
+          }
+        } else if (radiusing) {
+          if (!radiusCenter) {
+            // 1번째 클릭: 중심점 지정
+            radiusCenter = e.latlng;
+            radiusCenterMarker = L.circleMarker(e.latlng, {
+              radius: 4, color: '#fbbf24', fillColor: '#fbbf24', fillOpacity: 1, weight: 2
+            }).addTo(map);
+          } else {
+            // 2번째 클릭: 반경 확정 + 종료
+            drawRadiusCircle(e.latlng);
+            stopRadius();
+          }
+        }
+      });
+
+      // 반경: 중심 지정 후 마우스 이동 시 실시간 미리보기
+      map.on('mousemove', (e) => {
+        if (radiusing && radiusCenter) drawRadiusCircle(e.latlng);
+      });
+
+      // ── 지도 더블클릭: 활성 도구 종료 ──
+      map.on('dblclick', (e) => {
+        if (measuring) { stopMeasure(); return; }
+        if (areaing) {
+          if (areaPts.length < 3) {
+            stopArea(true);
+            toast('면적은 정점이 3개 이상 필요합니다', 'error');
+            clearArea();
+            return;
+          }
+          // 폴리곤 라벨(중심점에 면적 표시)
+          if (areaPolygon) map.removeLayer(areaPolygon);
+          areaPolygon = L.polygon(areaPts, { color: '#f472b6', weight: 2, opacity: .95, fillColor: '#f472b6', fillOpacity: .18 }).addTo(map);
+          const m2 = geodesicArea(areaPts);
+          const a = fmtArea(m2);
+          const center = areaPolygon.getBounds().getCenter();
+          if (areaLabel) map.removeLayer(areaLabel);
+          areaLabel = L.marker(center, {
+            icon: L.divIcon({
+              className: '',
+              html: labelHTML(a.v, a.u, '#f9a8d4', '#be185d', 'center'),
+              iconSize: [0, 0], iconAnchor: [0, 0],
+            }),
+            interactive: false,
+          }).addTo(map);
+          stopArea();
+        }
+      });
+
+      /* ───────── 검색 (VWorld) ───────── */
+      function vworldJSONP(url) {
+        return new Promise((resolve, reject) => {
+          const cb = '__vw_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+          const tag = document.createElement('script');
+          const cleanup = () => { try { delete window[cb]; } catch (_) { window[cb] = undefined; } tag.remove(); };
+          window[cb] = (data) => { cleanup(); resolve(data); };
+          tag.onerror = () => { cleanup(); reject(new Error('network')); };
+          tag.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cb;
+          document.head.appendChild(tag);
+        });
+      }
+      const vworldGeocode = (addr, type = 'ROAD') =>
+        vworldJSONP(`https://api.vworld.kr/req/address?service=address&request=getcoord&format=json&type=${type}&address=${encodeURIComponent(addr)}&key=${VWORLD_API_KEY}`);
+      const vworldSearch = (q, category = 'road') =>
+        vworldJSONP(`https://api.vworld.kr/req/search?service=search&request=search&type=address&category=${category}&query=${encodeURIComponent(q)}&size=8&page=1&format=json&errorformat=json&key=${VWORLD_API_KEY}`);
+
+      const $search = document.getElementById('searchInput');
+      const $sug = document.getElementById('searchSuggest');
+      let searchMarker = null;
+
+      function showResult(ll, refined) {
+        if (searchMarker) map.removeLayer(searchMarker);
+        const parts = (refined || '').split(' ');
+        const mainAddr = parts.slice(0, Math.min(4, parts.length)).join(' ');
+        const subAddr = parts.length > 4 ? parts.slice(4).join(' ') : '검색된 위치';
+        const popupHTML = `
+          <div class="flex flex-col bg-white rounded-[12px] shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12)] overflow-hidden w-[280px]">
+            <div class="p-4 flex flex-col gap-1.5">
+              <span class="text-[0.92rem] font-bold text-slate-800 tracking-tight leading-snug">${mainAddr}</span>
+              ${subAddr ? `<span class="text-[0.8rem] text-slate-500 font-medium tracking-tight">${subAddr}</span>` : ''}
+            </div>
+            <div class="relative w-full h-[150px] overflow-hidden bg-slate-100 group cursor-pointer">
+              <div class="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105" style="background-image: url('https://images.unsplash.com/photo-1508450859948-4e04fabaa4ea?q=80&w=400&auto=format&fit=crop')"></div>
+              <div class="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-transparent to-transparent opacity-90"></div>
+              <button class="absolute top-3 right-3 bg-white/90 backdrop-blur-md border border-white/40 p-1.5 rounded-lg text-slate-700 transition-all pointer-events-auto hover:bg-white hover:text-slate-900 shadow-sm">
+                <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+              </button>
+            </div>
+          </div>`;
+        searchMarker = L.marker(ll).addTo(map).bindPopup(popupHTML, { className: 'custom-street-popup', minWidth: 280, maxWidth: 280 }).openPopup();
+        map.flyTo(ll, 17, { duration: 0.8 });
+      }
+
+      async function runSearch() {
+        const addr = $search.value.trim();
+        if (!addr) return;
+        hideSuggest();
+        let r;
+        try { r = await vworldGeocode(addr, 'ROAD'); }
+        catch { toast('네트워크 오류', 'error'); return; }
+        let pt = r?.response?.result?.point;
+        let refined = r?.response?.refined?.text;
+        if (!pt) {
+          try { r = await vworldGeocode(addr, 'PARCEL'); pt = r?.response?.result?.point; refined = r?.response?.refined?.text; } catch { }
+        }
+        if (!pt) { toast('주소를 찾을 수 없습니다', 'error'); return; }
+        showResult([parseFloat(pt.y), parseFloat(pt.x)], refined || addr);
+      }
+
+      // 자동완성
+      let acTimer = null, acItems = [], acSeq = 0, acIndex = -1;
+      const hideSuggest = () => { $sug.classList.add('hidden'); acIndex = -1; };
+      const renderSuggest = () => {
+        if (!acItems.length) { hideSuggest(); return; }
+        $sug.innerHTML = acItems.map((it, i) => `
+          <button type="button" data-idx="${i}" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 border-b border-slate-100 last:border-b-0 flex items-start gap-2.5 ${i === acIndex ? 'bg-slate-50' : ''}">
+            <svg class="w-3.5 h-3.5 mt-0.5 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span class="text-[.85rem] text-slate-700">${it.addr}</span>
+          </button>
+        `).join('');
+        $sug.classList.remove('hidden');
+      };
+      const pickSuggest = (i) => {
+        const it = acItems[i];
+        if (!it) return;
+        $search.value = it.addr;
+        hideSuggest();
+        showResult(it.ll, it.addr);
+      };
+
+      $search.addEventListener('input', () => {
+        const q = $search.value.trim();
+        clearTimeout(acTimer);
+        if (q.length < 2) { hideSuggest(); return; }
+        acTimer = setTimeout(async () => {
+          const seq = ++acSeq;
+          const [road, parcel] = await Promise.all([
+            vworldSearch(q, 'road').catch(() => null),
+            vworldSearch(q, 'parcel').catch(() => null),
+          ]);
+          if (seq !== acSeq) return;
+          const items = [];
+          const collect = (data, fld) => {
+            data?.response?.result?.items?.forEach(it => {
+              const addr = it.address?.[fld] || it.title || '';
+              const x = parseFloat(it.point?.x), y = parseFloat(it.point?.y);
+              if (addr && Number.isFinite(x) && Number.isFinite(y)) items.push({ addr, ll: [y, x] });
+            });
+          };
+          collect(road, 'road'); collect(parcel, 'parcel');
+          const seen = new Set();
+          acItems = items.filter(it => seen.has(it.addr) ? false : (seen.add(it.addr), true)).slice(0, 8);
+          acIndex = -1;
+          renderSuggest();
+        }, 250);
+      });
+
+      $sug.addEventListener('mousedown', e => {
+        const btn = e.target.closest('[data-idx]');
+        if (!btn) return;
+        e.preventDefault();
+        pickSuggest(+btn.dataset.idx);
+      });
+
+      $search.addEventListener('keydown', e => {
+        const open = !$sug.classList.contains('hidden');
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (open && acIndex >= 0) pickSuggest(acIndex);
+          else runSearch();
+        } else if (e.key === 'ArrowDown' && open) {
+          e.preventDefault();
+          acIndex = Math.min(acItems.length - 1, acIndex + 1);
+          renderSuggest();
+        } else if (e.key === 'ArrowUp' && open) {
+          e.preventDefault();
+          acIndex = Math.max(-1, acIndex - 1);
+          renderSuggest();
+        } else if (e.key === 'Escape') {
+          hideSuggest();
+        }
+      });
+
+      document.addEventListener('click', e => {
+        if (!$sug.contains(e.target) && e.target !== $search) hideSuggest();
+      });
+
+      // 사이드 패널 토글 시 지도 사이즈 재계산
+      leftToggle.addEventListener('click', () => setTimeout(() => map.invalidateSize(), 360));
+      window.addEventListener('resize', () => map.invalidateSize());
+      setTimeout(() => map.invalidateSize(), 200);
+    })();
+  </script>
+</body>
+
+</html>
